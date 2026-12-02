@@ -6,3 +6,5 @@ coverage.out
 
 .codex
 docs
+scripts
+test

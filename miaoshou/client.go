@@ -78,6 +78,11 @@ func NewClient(appKey, appSecret string, options ...Option) (*Client, error) {
 // body 为 nil 时发送空正文；out 为 nil 时忽略 data，但仍检查公共响应。
 // path 必须以单个 / 开头，可带 query。失败不会自动重试。
 func (c *Client) Do(ctx context.Context, path string, body, out any) error {
+	return c.do(ctx, path, body, out, false)
+}
+
+// do 的 allowCodeOnly 仅用于文档明确以 code 判定、可能缺失 result 的接口。
+func (c *Client) do(ctx context.Context, path string, body, out any, allowCodeOnly bool) error {
 	if ctx == nil {
 		return fmt.Errorf("miaoshou: context must not be nil")
 	}
@@ -119,10 +124,27 @@ func (c *Client) Do(ctx context.Context, path string, body, out any) error {
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return fmt.Errorf("miaoshou: decode response: %w", err)
 	}
+	message := envelope.Message
+	if message == "" {
+		message = envelope.Reason
+	}
+	apiError := &APIError{Code: envelope.Code, Message: message, Reason: envelope.Reason, Body: string(raw)}
+	if allowCodeOnly {
+		if envelope.Code == "" {
+			return fmt.Errorf("miaoshou: missing response code")
+		}
+		if envelope.Code != "success" {
+			return apiError
+		}
+	}
 	switch envelope.Result {
 	case "fail":
-		return &APIError{Code: envelope.Code, Message: envelope.Message}
+		return apiError
 	case "success":
+	case "":
+		if !allowCodeOnly || envelope.Code == "" {
+			return fmt.Errorf("miaoshou: missing response result")
+		}
 	default:
 		return fmt.Errorf("miaoshou: unexpected response result %q", envelope.Result)
 	}

@@ -1,73 +1,165 @@
 # 妙手 Go SDK
 
-当前为基础框架，尚未对接具体业务接口。使用 Go 1.22+，仅依赖标准库。
-模块路径暂定为 `github.com/devlin229/miaoshou-sdk-go`，发布前需与实际仓库地址核对。
+妙手开放平台的 Go SDK，使用 Go 1.22+，仅依赖标准库。
+当前包含本地 OpenAPI 导出中的 233 个接口，按 23 个服务领域组织；AI 公共服务与图片空间分别提供入口。
+接口字段、类型及必填规则以 OpenAPI Schema 为准。
 
-## 初始化
+模块路径为 `github.com/devlin229/miaoshou-sdk-go`，SDK 主包为 `github.com/devlin229/miaoshou-sdk-go/miaoshou`。
 
-```go
-import (
-    "os"
+## 安装
 
-    "github.com/devlin229/miaoshou-sdk-go/miaoshou"
-)
+在发布版本标签后，调用方可在自己的 Go 项目中安装：
 
-client, err := miaoshou.NewClient(
-    os.Getenv("MIAOSHOU_APP_KEY"),
-    os.Getenv("MIAOSHOU_APP_SECRET"),
-)
-if err != nil {
-    // 由调用方处理配置错误。
-    return
-}
-_ = client // 后续业务方法将基于该 Client 扩展。
+```sh
+go get github.com/devlin229/miaoshou-sdk-go@latest
 ```
 
-Client 创建时不发送网络请求。每个 Client 使用独立凭证，由调用方管理生命周期和并发复用。
+## 使用示例
 
-默认超时为 30 秒，可通过 `WithHTTPClient(&http.Client{Timeout: ...})` 自定义。
-传入客户端会被浅拷贝，其 Transport 仍共享，SDK 不修改原客户端。
-`WithBaseURL("http://localhost:8080")` 可用于本地调试，只接受域名根地址。
+通过环境变量向调用方程序提供 `MIAOSHOU_APP_KEY` 和 `MIAOSHOU_APP_SECRET`。
+SDK 不自动读取环境变量，也不保存凭证。
 
-## 框架能力
+```go
+package main
 
-- `Sign`：按现有文档计算 HMAC-SHA256 签名。
-- `Client.Do(ctx, path, body, &data)`：公共 POST JSON 请求，自动携带鉴权头并解码 `data`。
-- `Response`：公共响应结构；`APIError` 和 `HTTPError` 可通过 `errors.As` 判断。
-- 支持 context 取消，网络错误保留错误链，可通过 `errors.Is` 判断。
+import (
+    "context"
+    "encoding/json"
+    "fmt"
+    "os"
+    "time"
 
-`Do` 的 path 是实际 API 路径，可带 query；签名不含 query。
-body 仅序列化一次，签名和发送使用完全相同的字节；nil body 发送空正文，nil out 忽略数据。
-HTTP 2xx 仍会校验公共响应的 `result`，业务失败返回 `APIError`。
-非 2xx 返回 `HTTPError`，原始正文保存在其 `Body` 字段。
-默认不重试、不跟随重定向，也不管理限流或凭证存储。
-自定义 HTTP 客户端的超时按其原值保留；设置为 0 时需由调用方通过 context 控制超时。
+    "github.com/devlin229/miaoshou-sdk-go/miaoshou"
+    "github.com/devlin229/miaoshou-sdk-go/miaoshou/shops"
+)
 
-## 文件结构
+func main() {
+    client, err := miaoshou.NewClient(
+        os.Getenv("MIAOSHOU_APP_KEY"),
+        os.Getenv("MIAOSHOU_APP_SECRET"),
+    )
+    if err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(1)
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancel()
+
+    data, err := client.Shops().GetShopList(ctx, &shops.GetShopListRequest{
+        Platform: "tiktok",
+        Site:     "US",
+        PageNo:   1,
+        PageSize: 20,
+    })
+    if err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(1)
+    }
+
+    output, err := json.MarshalIndent(data, "", "  ")
+    if err != nil {
+        fmt.Fprintln(os.Stderr, err)
+        os.Exit(1)
+    }
+    fmt.Println(string(output))
+}
+```
+
+`Client` 创建时不发送网络请求。每个实例使用独立凭证，由调用方管理生命周期并复用。
+所有业务方法接受 `context.Context`；返回的响应类型对应接口公共信封中的 `data`。
+文档未定义 `data` 的操作只返回 `error`。
+
+## 服务入口
+
+调用方式为 `client.领域入口().接口方法(ctx, req)`；无请求正文的方法只传 `ctx`。
+请求与响应类型从对应的领域子包导入，例如 `miaoshou/shops`。
+
+| 领域 | Client 入口 | 类型子包 |
+|---|---|---|
+| 店铺 | `Shops()` | `shops` |
+| 公共采集箱 | `PublicCollection()` | `publiccollection` |
+| TK 采集箱 | `TikTokCollection()` | `tiktokcollection` |
+| TEMU 全托采集箱 | `TemuFullCollection()` | `temufullcollection` |
+| TEMU 半托采集箱 | `TemuSemiCollection()` | `temusemicollection` |
+| SHEIN 全托采集箱 | `SheinFullCollection()` | `sheinfullcollection` |
+| SHEIN 半托采集箱 | `SheinSemiCollection()` | `sheinsemicollection` |
+| OZON 采集箱 | `OzonCollection()` | `ozoncollection` |
+| Shopee 采集箱 | `ShopeeCollection()` | `shopeecollection` |
+| 美客多采集箱 | `MercadolibreCollection()` | `mercadolibrecollection` |
+| 在线产品管理 | `OnlineProducts()` | `onlineproducts` |
+| AI 公共服务 | `AI()` | `ai` |
+| 图片空间 | `ImageSpace()` | `imagespace` |
+| 履约与售后 | `Fulfillment()` | `fulfillment` |
+| 包裹与采购记录 | `Packages()` | `packages` |
+| 采购单 | `PurchaseOrders()` | `purchaseorders` |
+| 供应商 | `Suppliers()` | `suppliers` |
+| 仓储商品 | `WarehouseProducts()` | `warehouseproducts` |
+| 数据统计 | `Analytics()` | `analytics` |
+| 库存 | `Inventory()` | `inventory` |
+| 仓库 | `Warehouses()` | `warehouses` |
+| 出入库 | `StockMovements()` | `stockmovements` |
+| 货源账号 | `SourcingAccounts()` | `sourcingaccounts` |
+
+接口方法名由 API 路径最后一段转换而来，例如 `get_shop_list` 对应 `GetShopList`。
+
+## 请求类型与配置
+
+- 可选请求字段使用指针，`nil` 表示不传；非 nil 指针可显式传入 0、false、空数组或空对象。
+- Schema 的 `integer` 使用 `int64`，`number` 使用 `json.Number`，例如 `json.Number("12.34")`。
+- Schema 未定义内部字段的动态对象使用 `json.RawMessage`；字段约束写在类型注释中，由调用方按协议填写。
+- 部分接口的 `TimerToken` 是可选查询参数，不写入 JSON 正文。
+
+默认请求地址为 `https://openapi-erp.91miaoshou.com`，超时为 30 秒。
+可通过 `WithHTTPClient` 配置自定义 HTTP 客户端：
+
+```go
+// 需导入 net/http 和 time。
+client, err := miaoshou.NewClient(appKey, appSecret,
+    miaoshou.WithHTTPClient(&http.Client{Timeout: 60 * time.Second}),
+)
+```
+
+传入客户端会被浅拷贝，其 Transport 仍共享；SDK 不修改原客户端。
+自定义客户端的 Timeout 按传入值保留，0 表示无客户端超时，可由调用方通过 context 限制。
+`WithBaseURL("http://localhost:8080")` 可用于本地调试，只接受 HTTP(S) 域名根地址。
+SDK 不自动重试、不跟随重定向，也不管理限流和凭证存储。
+
+## 公共请求与错误
+
+`Client.Do(ctx, path, body, &data)` 提供通用 POST JSON 请求，自动携带公共鉴权头并解码 `data`。
+JSON 只序列化一次，签名与发送使用相同字节；签名路径不含域名和查询参数。
+`nil` 正文发送空正文，`nil` 输出忽略 `data`，仍校验公共响应。
+
+业务失败返回 `*miaoshou.APIError`，非 2xx HTTP 响应返回 `*miaoshou.HTTPError`。
+两者的 `Error()` 都原样返回服务端响应正文，调用方也可通过 `errors.As` 读取错误类型和字段。
+网络、编码和解码错误保留错误链，可通过 `errors.Is`、`errors.As` 判断。
+只有 `FetchItem` 按文档兼容缺少 `result`、通过 `code` 判断成功的响应。
+
+## 目录结构
 
 ```text
 miaoshou-sdk-go/
 ├── go.mod
 ├── miaoshou/
-│   ├── client.go       客户端、配置和通用请求
-│   ├── signature.go    公共签名
-│   ├── response.go     公共响应和错误
-│   └── client_test.go  本地协议测试
-├── docs/
-│   ├── miaoshou-api/   现有平台文档
-│   └── sdk-framework.md 框架结构说明
+│   ├── client.go       # Client、配置和公共 HTTP 请求
+│   ├── signature.go    # 公共签名
+│   ├── response.go     # 公共响应和错误
+│   ├── shops.go        # 店铺服务入口
+│   ├── shops/          # 每个店铺接口的请求、响应及嵌套类型
+│   ├── packages.go     # 包裹服务入口
+│   ├── packages/       # 包裹接口类型
+│   └── ...             # 其他领域沿用相同结构
 ├── README.md
 └── AGENTS.md
 ```
 
-后续业务接口在 `miaoshou/` 中按领域增加服务入口（例如 `miaoshou/shops.go`），请求与响应类型放在对应领域子目录（例如 `miaoshou/shops/`），复用 `Do`。当前不创建空业务目录。
-当前文档只有公共协议和业务索引，不能把文档链接当作 API 路径；待补齐接口详情后再实现业务方法。
-签名与协议依据 [本地快速接入文档](docs/miaoshou-api/quick-start.md)，尚未进行真实平台联调。
+`docs/`、`scripts/` 和本地 `test/` 目录按仓库当前忽略规则不随源码提交；使用 SDK 不依赖这些目录。
 
-## 检查
+## 构建
+
+本项目是库，无独立应用启动入口。需要自行编译时，在模块根目录执行：
 
 ```sh
-go test ./...
-go test -race ./...
-go vet ./...
+go build ./...
 ```
